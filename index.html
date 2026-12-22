@@ -88,9 +88,10 @@ dialog a{color:#ffb3d4}
 
 <dialog id="cfg">
   <h2>Ajustes</h2>
-  <label for="key">Tu clave de API (Pollinations)</label>
-  <input id="key" type="password" autocomplete="off" placeholder="sk_… o pk_…">
-  <p>Créala en <a href="https://enter.pollinations.ai" target="_blank" rel="noopener">enter.pollinations.ai</a>. Se guarda solo en este navegador. Nunca la escribas dentro del código ni la compartas.</p>
+  <label for="code">Código de acceso</label>
+  <input id="code" type="password" autocomplete="current-password" placeholder="El ACCESS_CODE de tu Worker">
+  <p>Se escribe una sola vez por navegador y queda guardado. Tu clave de Pollinations no está en esta página.</p>
+  <button type="button" id="forget">Borrar código guardado</button>
   <label for="mChat">Modelo de chat</label><input id="mChat">
   <label for="mWeb">Modelo con búsqueda en internet</label><input id="mWeb">
   <label for="mImg">Modelo de fotos</label><input id="mImg">
@@ -101,7 +102,9 @@ dialog a{color:#ffb3d4}
 </dialog>
 
 <script>
-const API = 'https://gen.pollinations.ai';
+// Cambia esto por la URL de tu Worker (sin / al final).
+const API = 'https://shiny-fire-627dspider-ia-proxy.firefri367.workers.dev';
+const CODE_KEY = 'spider_ia_access_code';
 const $ = id => document.getElementById(id);
 
 /* ---------- Fondos originales estilo anime ---------- */
@@ -157,16 +160,32 @@ restartBg();
 $('next').onclick = () => { nextBg(); restartBg(); };
 
 /* ---------- Ajustes ---------- */
-const defaults = {key:'', mChat:'openai', mWeb:'perplexity-fast', mImg:'flux', mVid:''};
+const defaults = {mChat:'openai', mWeb:'perplexity-fast', mImg:'flux', mVid:''};
 let cfg = {...defaults};
-try{ cfg = {...defaults, ...JSON.parse(localStorage.getItem('spiderCfg') || '{}')}; }catch(e){}
-function openCfg(){ for(const k in defaults) $(k).value = cfg[k]; $('cfg').showModal(); }
+let code = '';
+try{
+  const { key, ...saved } = JSON.parse(localStorage.getItem('spiderCfg') || '{}');
+  cfg = {...defaults, ...saved};
+  // Borra la clave de Pollinations que guardaba la versión anterior.
+  if(key !== undefined) localStorage.setItem('spiderCfg', JSON.stringify(saved));
+}catch(e){}
+try{ code = localStorage.getItem(CODE_KEY) || ''; }catch(e){}
+function openCfg(){ for(const k in defaults) $(k).value = cfg[k]; $('code').value = code; $('cfg').showModal(); }
 $('openCfg').onclick = openCfg;
 $('cancel').onclick = () => $('cfg').close();
 $('save').onclick = () => {
   for(const k in defaults) cfg[k] = $(k).value.trim() || defaults[k];
-  try{ localStorage.setItem('spiderCfg', JSON.stringify(cfg)); }catch(e){}
+  code = $('code').value.trim() || code; // vacío no borra: para eso está el botón
+  try{
+    localStorage.setItem('spiderCfg', JSON.stringify(cfg));
+    if(code) localStorage.setItem(CODE_KEY, code);
+  }catch(e){ bubble('bot', '⚠️ Este navegador no permite guardar datos; tendrás que escribir el código otra vez al recargar.'); }
   $('cfg').close();
+};
+$('forget').onclick = () => {
+  if(!confirm('¿Borrar el código guardado en este navegador?')) return;
+  code = ''; $('code').value = '';
+  try{ localStorage.removeItem(CODE_KEY); }catch(e){}
 };
 $('myBg').onchange = e => {
   const files = [...e.target.files];
@@ -203,7 +222,7 @@ function bubble(who, text){
   return d;
 }
 function welcome(){
-  bubble('bot', '¡Hola! Soy **Spider IA** 🕸️\nPuedo conversar, buscar en internet, crear fotos y videos, y leer imágenes o archivos de texto.' + (cfg.key ? '' : '\nPara empezar, toca ⚙️ y pega tu clave de API.'));
+  bubble('bot', '¡Hola! Soy **Spider IA** 🕸️\nPuedo conversar, buscar en internet, crear fotos y videos, y leer imágenes o archivos de texto.' + (code ? '' : '\nPara empezar, toca ⚙️ y escribe tu código de acceso.'));
 }
 $('clear').onclick = () => { session++; history = []; attached = []; drawFiles(); $('chat').innerHTML = ''; welcome(); };
 
@@ -234,9 +253,9 @@ function drawFiles(){
 
 /* ---------- Llamadas a la IA ---------- */
 async function call(path, options = {}){
-  const res = await fetch(API + path, {...options, headers:{Authorization:'Bearer ' + cfg.key, ...(options.headers || {})}});
+  const res = await fetch(API + path, {...options, headers:{'X-Access-Code':code, ...(options.headers || {})}});
   if(!res.ok){
-    const why = {401:'La clave no es válida. Revísala en ⚙️.', 402:'Tu cuenta no tiene saldo suficiente para esto.', 403:'Tu clave no tiene permiso para este modelo.', 429:'Demasiadas peticiones. Espera un momento.'}[res.status];
+    const why = {401:'El código de acceso no es correcto. Cámbialo en ⚙️.', 402:'Tu cuenta no tiene saldo suficiente para esto.', 403:'Sin permiso: revisa el modelo elegido y que abras la página desde tu GitHub Pages.', 429:'Demasiadas peticiones. Espera un momento.', 502:'Falló la conexión con Pollinations. Revisa la clave guardada en el Worker.'}[res.status];
     throw new Error(why || `El servicio respondió con el error ${res.status}. Prueba de nuevo o cambia el modelo en ⚙️.`);
   }
   return res;
@@ -306,7 +325,7 @@ $('form').onsubmit = async e => {
   e.preventDefault();
   const text = $('input').value.trim(), files = attached, now = mode;
   if(busy || (!text && !files.length)) return;
-  if(!cfg.key){ openCfg(); return; }
+  if(!code){ openCfg(); return; }
   if((now === 'image' || now === 'video') && (!text || files.length)){
     bubble('bot', 'Para crear fotos o videos escribe una descripción y quita los archivos adjuntos (se usan en el modo Chat).'); return;
   }
