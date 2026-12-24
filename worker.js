@@ -49,7 +49,7 @@ export default {
 
     let target = new URL(UPSTREAM + url.pathname);
     const headers = { Authorization: 'Bearer ' + env.POLLINATIONS_API_KEY };
-    let body;
+    let body, backup;
     if (isChat) {
       if (Number(request.headers.get('Content-Length')) > MAX_BODY) return fail(413, 'Mensaje demasiado grande');
       const raw = await request.text();
@@ -62,6 +62,8 @@ export default {
       // El chat de solo texto va a Groq. Internet e imágenes siguen en Pollinations.
       const textOnly = data.messages.every(m => typeof m?.content === 'string');
       if (env.GROQ_API_KEY && model === 'openai' && textOnly) {
+        // Respaldo por si Groq bloquea la red desde la que llega la petición.
+        backup = { url: target, headers: { ...headers }, body: JSON.stringify({ model, messages: data.messages }) };
         target = new URL(GROQ);
         headers.Authorization = 'Bearer ' + env.GROQ_API_KEY;
         body = JSON.stringify({ model: GROQ_MODEL, messages: data.messages });
@@ -75,6 +77,8 @@ export default {
     let res;
     try {
       res = await fetch(target, { method: request.method, headers, body });
+      if (res.status === 403 && backup) // gasta saldo de Pollinations
+        res = await fetch(backup.url, { method: 'POST', headers: backup.headers, body: backup.body });
     } catch {
       return fail(502, 'No se pudo contactar al servicio de IA');
     }
