@@ -239,7 +239,7 @@ async function call(path, options = {}){
   }
   if(!res.ok){
     const why = {401:'El código de acceso no es correcto.', 402:'Se agotó el saldo de Spider IA. Avisa a quien te compartió la página.', 403:'Sin permiso: abre la página desde su enlace oficial.', 413:'El mensaje o los archivos son demasiado grandes.', 429:'Demasiadas peticiones o se alcanzó el límite gratis. Espera un momento; si sigue, prueba mañana.', 502:'Falló la conexión con la IA. Revisa las claves guardadas en el Worker.'}[res.status];
-    throw new Error(why || `El servicio respondió con el error ${res.status}. Prueba de nuevo más tarde.`);
+    throw Object.assign(new Error(why || `El servicio respondió con el error ${res.status}. Prueba de nuevo más tarde.`), {status:res.status});
   }
   return res;
 }
@@ -260,8 +260,19 @@ async function chat(text, files, web){
   const sources = (data.citations || []).filter(u => typeof u === 'string');
   return answer + (sources.length ? '\n\nFuentes:\n' + sources.map((u, i) => `[${i+1}] ${u}`).join('\n') : '');
 }
+// Respaldo sin clave ni saldo: menor calidad y una imagen cada 45 segundos aprox.
+async function freeImage(prompt){
+  const res = await fetch(`https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=768&seed=${Math.floor(Math.random() * 1e6)}`).catch(() => null);
+  if(!res || !res.ok) throw new Error('No hay saldo y la versión gratis no respondió. Espera un minuto y prueba otra vez.');
+  return res;
+}
 async function media(kind, prompt){
-  const res = await call(`/${kind}/${encodeURIComponent(prompt)}${kind === 'image' ? '?model=flux' : ''}`);
+  let res;
+  try{ res = await call(`/${kind}/${encodeURIComponent(prompt)}${kind === 'image' ? '?model=flux' : ''}`); }
+  catch(err){
+    if(kind !== 'image' || err.status !== 402) throw err;
+    res = await freeImage(prompt);
+  }
   const blob = await res.blob();
   if(!blob.type.startsWith(kind)) throw new Error('El servicio no devolvió ' + (kind === 'image' ? 'una imagen.' : 'un video.'));
   return blob;
