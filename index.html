@@ -238,7 +238,7 @@ async function call(path, options = {}){
     }
   }
   if(!res.ok){
-    const why = {401:'El código de acceso no es correcto.', 402:'Se agotó el saldo de Spider IA. Avisa a quien te compartió la página.', 403:'Sin permiso: abre la página desde su enlace oficial.', 413:'El mensaje o los archivos son demasiado grandes.', 429:'Demasiadas peticiones. Espera un momento.', 502:'Falló la conexión con Pollinations. Revisa la clave guardada en el Worker.'}[res.status];
+    const why = {401:'El código de acceso no es correcto.', 402:'Se agotó el saldo de Spider IA. Avisa a quien te compartió la página.', 403:'Sin permiso: abre la página desde su enlace oficial.', 413:'El mensaje o los archivos son demasiado grandes.', 429:'Demasiadas peticiones o se alcanzó el límite gratis. Espera un momento; si sigue, prueba mañana.', 502:'Falló la conexión con la IA. Revisa las claves guardadas en el Worker.'}[res.status];
     throw new Error(why || `El servicio respondió con el error ${res.status}. Prueba de nuevo más tarde.`);
   }
   return res;

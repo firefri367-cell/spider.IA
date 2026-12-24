@@ -10,7 +10,7 @@ Abre https://firefri367-cell.github.io/spider.IA/ y escribe. No hace falta clave
 
 ## Configuración (solo el dueño, una vez)
 1. En https://dash.cloudflare.com abre tu Worker, pulsa **Edit code**, pega `worker.js` y pulsa **Deploy**.
-2. En **Settings → Variables and Secrets** debe existir el secreto `POLLINATIONS_API_KEY`. `ACCESS_CODE` ya no se usa y puedes borrarlo.
+2. En **Settings → Variables and Secrets** deben existir los secretos `POLLINATIONS_API_KEY` y `GROQ_API_KEY` (de https://console.groq.com/keys; el chat de texto lo usa y tiene límite diario). `ACCESS_CODE` ya no se usa y puedes borrarlo.
 3. En https://enter.pollinations.ai/keys ponle a esa clave un **presupuesto** (budget). Es tu protección real: cualquiera con el enlace gasta tu saldo.
 
 **Nunca subas tu clave a GitHub.** La IA puede equivocarse: verifica lo importante.

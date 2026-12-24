@@ -1,7 +1,9 @@
 // Proxy de Spider IA para Cloudflare Workers.
-// Único secreto requerido: POLLINATIONS_API_KEY (ponle un presupuesto en Pollinations).
+// Secretos: POLLINATIONS_API_KEY (ponle un presupuesto) y GROQ_API_KEY (chat de texto gratis con límite diario).
 const ALLOWED_ORIGIN = 'https://firefri367-cell.github.io';
 const UPSTREAM = 'https://gen.pollinations.ai';
+const GROQ = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODEL = 'openai/gpt-oss-120b';
 
 // Quien use la página gasta tu saldo: por eso solo se permiten estos modelos y hay límites.
 const MODELS = { chat: ['openai', 'perplexity-fast'], image: 'flux' };
@@ -45,7 +47,7 @@ export default {
     const ip = request.headers.get('CF-Connecting-IP') || 'desconocida';
     if (tooMany(ip + ':' + kind, PER_MINUTE[kind])) return fail(429, 'Demasiadas peticiones');
 
-    const target = new URL(UPSTREAM + url.pathname);
+    let target = new URL(UPSTREAM + url.pathname);
     const headers = { Authorization: 'Bearer ' + env.POLLINATIONS_API_KEY };
     let body;
     if (isChat) {
@@ -56,8 +58,16 @@ export default {
       try { data = JSON.parse(raw); } catch { return fail(400, 'JSON no válido'); }
       if (!Array.isArray(data?.messages)) return fail(400, 'Faltan los mensajes');
       const model = MODELS.chat.includes(data.model) ? data.model : MODELS.chat[0];
-      body = JSON.stringify({ model, messages: data.messages });
       headers['Content-Type'] = 'application/json';
+      // El chat de solo texto va a Groq. Internet e imágenes siguen en Pollinations.
+      const textOnly = data.messages.every(m => typeof m?.content === 'string');
+      if (env.GROQ_API_KEY && model === 'openai' && textOnly) {
+        target = new URL(GROQ);
+        headers.Authorization = 'Bearer ' + env.GROQ_API_KEY;
+        body = JSON.stringify({ model: GROQ_MODEL, messages: data.messages });
+      } else {
+        body = JSON.stringify({ model, messages: data.messages });
+      }
     } else if (kind === 'image') {
       target.searchParams.set('model', MODELS.image);
     }
@@ -66,13 +76,13 @@ export default {
     try {
       res = await fetch(target, { method: request.method, headers, body });
     } catch {
-      return fail(502, 'No se pudo contactar a Pollinations');
+      return fail(502, 'No se pudo contactar al servicio de IA');
     }
 
     const out = new Headers(cors);
     out.set('Content-Type', res.headers.get('Content-Type') || 'application/octet-stream');
     out.set('Cache-Control', 'no-store');
-    // Un 401 de Pollinations es un problema de la clave del Worker.
+    // Un 401 del servicio es un problema de la clave guardada en el Worker.
     return new Response(res.body, { status: res.status === 401 ? 502 : res.status, headers: out });
   }
 };
