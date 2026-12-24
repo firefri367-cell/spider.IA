@@ -1,11 +1,17 @@
 // Proxy de Spider IA para Cloudflare Workers.
-// Secretos requeridos: POLLINATIONS_API_KEY y ACCESS_CODE.
+// Único secreto requerido: POLLINATIONS_API_KEY (ponle un presupuesto en Pollinations).
 const ALLOWED_ORIGIN = 'https://firefri367-cell.github.io';
 const UPSTREAM = 'https://gen.pollinations.ai';
+
+// Quien use la página gasta tu saldo: por eso solo se permiten estos modelos y hay límites.
+const MODELS = { chat: ['openai', 'perplexity-fast'], image: 'flux' };
+const PER_MINUTE = { chat: 20, image: 6, video: 2 };
+const MAX_BODY = 10e6;
 
 const cors = {
   'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  // X-Access-Code se acepta (y se ignora) por las páginas antiguas que aún lo envían.
   'Access-Control-Allow-Headers': 'Content-Type, X-Access-Code',
   'Access-Control-Max-Age': '86400',
   'Vary': 'Origin'
@@ -13,37 +19,52 @@ const cors = {
 
 const fail = (status, error) => Response.json({ error }, { status, headers: cors });
 
-async function sameText(a, b) {
-  const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
-  const [x, y] = await Promise.all([hash(a), hash(b)]);
-  return x.reduce((diff, v, i) => diff | (v ^ y[i]), 0) === 0;
+// Límite por IP. Es aproximado: cada instancia del Worker lleva su propia cuenta.
+const hits = new Map();
+function tooMany(key, max, now = Date.now()) {
+  if (hits.size > 5000) hits.clear();
+  const recent = (hits.get(key) || []).filter(t => now - t < 60000);
+  const over = recent.length >= max;
+  if (!over) recent.push(now);
+  hits.set(key, recent);
+  return over;
 }
 
 export default {
   async fetch(request, env) {
     if (request.headers.get('Origin') !== ALLOWED_ORIGIN) return fail(403, 'Origen no permitido');
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (!env.POLLINATIONS_API_KEY || !env.ACCESS_CODE) return fail(500, 'Faltan secretos en el Worker');
-
-    // El origen se puede falsificar fuera del navegador: el código protege tu saldo.
-    if (!await sameText(request.headers.get('X-Access-Code') || '', env.ACCESS_CODE))
-      return fail(401, 'Código de acceso incorrecto');
+    if (!env.POLLINATIONS_API_KEY) return fail(500, 'Falta el secreto POLLINATIONS_API_KEY en el Worker');
 
     const url = new URL(request.url);
     const isChat = request.method === 'POST' && url.pathname === '/v1/chat/completions';
-    const isMedia = request.method === 'GET' && /^\/(image|video)\/[^/]+$/.test(url.pathname);
-    if (!isChat && !isMedia) return fail(404, 'Ruta no permitida');
+    const media = request.method === 'GET' && url.pathname.match(/^\/(image|video)\/[^/]+$/);
+    if (!isChat && !media) return fail(404, 'Ruta no permitida');
+
+    const kind = isChat ? 'chat' : media[1];
+    const ip = request.headers.get('CF-Connecting-IP') || 'desconocida';
+    if (tooMany(ip + ':' + kind, PER_MINUTE[kind])) return fail(429, 'Demasiadas peticiones');
 
     const target = new URL(UPSTREAM + url.pathname);
-    const model = url.searchParams.get('model');
-    if (isMedia && model) target.searchParams.set('model', model);
-
     const headers = { Authorization: 'Bearer ' + env.POLLINATIONS_API_KEY };
-    if (isChat) headers['Content-Type'] = 'application/json';
+    let body;
+    if (isChat) {
+      if (Number(request.headers.get('Content-Length')) > MAX_BODY) return fail(413, 'Mensaje demasiado grande');
+      const raw = await request.text();
+      if (raw.length > MAX_BODY) return fail(413, 'Mensaje demasiado grande');
+      let data;
+      try { data = JSON.parse(raw); } catch { return fail(400, 'JSON no válido'); }
+      if (!Array.isArray(data?.messages)) return fail(400, 'Faltan los mensajes');
+      const model = MODELS.chat.includes(data.model) ? data.model : MODELS.chat[0];
+      body = JSON.stringify({ model, messages: data.messages });
+      headers['Content-Type'] = 'application/json';
+    } else if (kind === 'image') {
+      target.searchParams.set('model', MODELS.image);
+    }
 
     let res;
     try {
-      res = await fetch(target, { method: request.method, headers, body: isChat ? request.body : undefined });
+      res = await fetch(target, { method: request.method, headers, body });
     } catch {
       return fail(502, 'No se pudo contactar a Pollinations');
     }
@@ -51,7 +72,7 @@ export default {
     const out = new Headers(cors);
     out.set('Content-Type', res.headers.get('Content-Type') || 'application/octet-stream');
     out.set('Cache-Control', 'no-store');
-    // Un 401 de Pollinations es un problema de la clave del Worker, no de tu código.
+    // Un 401 de Pollinations es un problema de la clave del Worker.
     return new Response(res.body, { status: res.status === 401 ? 502 : res.status, headers: out });
   }
 };
