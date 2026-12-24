@@ -239,7 +239,12 @@ async function call(path, options = {}){
   }
   if(!res.ok){
     const why = {401:'El código de acceso no es correcto.', 402:'Se agotó el saldo de Spider IA. Avisa a quien te compartió la página.', 403:'Sin permiso: abre la página desde su enlace oficial.', 413:'El mensaje o los archivos son demasiado grandes.', 429:'Demasiadas peticiones o se alcanzó el límite gratis. Espera un momento; si sigue, prueba mañana.', 502:'Falló la conexión con la IA. Revisa las claves guardadas en el Worker.'}[res.status];
-    throw Object.assign(new Error(why || `El servicio respondió con el error ${res.status}. Prueba de nuevo más tarde.`), {status:res.status});
+    let message = why || `El servicio respondió con el error ${res.status}. Prueba de nuevo más tarde.`;
+    if(res.status === 403){ // Muestra quién rechazó la petición, para poder diagnosticarlo
+      const detail = (await res.text().catch(() => '')).slice(0, 200);
+      message = `Petición rechazada (403). Página: ${location.origin}. Respuesta: ${detail || 'vacía'}`;
+    }
+    throw Object.assign(new Error(message), {status:res.status});
   }
   return res;
 }
